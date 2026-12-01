@@ -253,9 +253,9 @@ interface SummaryTotalsProps {
 function SummaryTotals({ summary }: Readonly<SummaryTotalsProps>) {
   const expected = summary.reduce((s, r) => s + Number(r.expected_due), 0);
   const collected = summary.reduce((s, r) => s + Number(r.collected), 0);
-  const paid = summary.reduce((s, r) => s + r.paid, 0);
-  const partial = summary.reduce((s, r) => s + r.partial, 0);
-  const unpaid = summary.reduce((s, r) => s + r.unpaid, 0);
+  const paid = summary.reduce((s, r) => s + Number(r.paid), 0);
+  const partial = summary.reduce((s, r) => s + Number(r.partial), 0);
+  const unpaid = summary.reduce((s, r) => s + Number(r.unpaid), 0);
 
   const hasPartial = partial > 0;
   const hasUnpaid = unpaid > 0;

@@ -1227,7 +1227,18 @@ router.get("/summary", ...adminOnly, async (req, res) => {
        ORDER BY bec_name`,
       [year, month]
     );
-    res.json({ success: true, data: { year, month, becs: becRows } });
+    // CockroachDB INT is 64-bit — node-pg serializes int8 counts as strings.
+    // Normalize to JS numbers so clients can sum/format them arithmetically.
+    const becs = becRows.map((r) => ({
+      ...r,
+      donors: Number(r.donors),
+      expected_due: Number(r.expected_due),
+      collected: Number(r.collected),
+      paid: Number(r.paid),
+      partial: Number(r.partial),
+      unpaid: Number(r.unpaid),
+    }));
+    res.json({ success: true, data: { year, month, becs } });
   } catch (err) {
     serverError(res, "Finance summary error", err);
   }
