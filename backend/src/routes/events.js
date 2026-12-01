@@ -73,38 +73,52 @@ const MAX_OCCURRENCES = 370;
 const day = (s) => new Date(`${s}T00:00:00Z`);
 
 function expandDaily(anchor, lo, hi, out) {
-  for (const d = new Date(lo); d <= hi && out.length < MAX_OCCURRENCES; d.setTime(d.getTime() + dayMs)) {
-    out.push(iso(d));
+  let t = lo.getTime();
+  const end = hi.getTime();
+  while (t <= end && out.length < MAX_OCCURRENCES) {
+    out.push(iso(new Date(t)));
+    t += dayMs;
   }
 }
 
 function expandWeekly(anchor, lo, hi, out) {
   const first = new Date(lo);
   first.setTime(first.getTime() + ((anchor.getUTCDay() - first.getUTCDay() + 7) % 7) * dayMs);
-  for (const d = first; d <= hi && out.length < MAX_OCCURRENCES; d.setTime(d.getTime() + 7 * dayMs)) {
-    out.push(iso(d));
+  let t = first.getTime();
+  const end = hi.getTime();
+  while (t <= end && out.length < MAX_OCCURRENCES) {
+    out.push(iso(new Date(t)));
+    t += 7 * dayMs;
   }
 }
 
 function expandMonthly(anchor, lo, hi, out) {
   const dom = anchor.getUTCDate();
-  for (const d = new Date(lo); d <= hi && out.length < MAX_OCCURRENCES; d.setUTCMonth(d.getUTCMonth() + 1, 1)) {
+  let mi = 0;
+  for (;;) {
+    const d = new Date(Date.UTC(lo.getUTCFullYear(), lo.getUTCMonth() + mi, 1));
+    if (d > hi || out.length >= MAX_OCCURRENCES) break;
     const occ = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), dom));
     // Skip months lacking the day (e.g. the 31st in February) and the pre-anchor range.
     if (occ.getUTCMonth() === d.getUTCMonth() && occ >= lo && occ <= hi && occ >= anchor) {
       out.push(iso(occ));
     }
+    mi += 1;
   }
 }
 
 function expandYearly(anchor, lo, hi, out) {
   const m = anchor.getUTCMonth();
   const dom = anchor.getUTCDate();
-  for (const d = new Date(lo); d <= hi && out.length < MAX_OCCURRENCES; d.setUTCFullYear(d.getUTCFullYear() + 1, 0, 1)) {
-    const occ = new Date(Date.UTC(d.getUTCFullYear(), m, dom));
+  let yi = 0;
+  for (;;) {
+    const yr = lo.getUTCFullYear() + yi;
+    if (yr > hi.getUTCFullYear() || out.length >= MAX_OCCURRENCES) break;
+    const occ = new Date(Date.UTC(yr, m, dom));
     if (occ.getUTCMonth() === m && occ >= lo && occ <= hi && occ >= anchor) {
       out.push(iso(occ));
     }
+    yi += 1;
   }
 }
 
@@ -192,15 +206,14 @@ router.post("/seed-defaults", requireRole("admin", "superadmin"), async (req, re
     );
     const have = new Set(existing.map((r) => r.title));
     const toAdd = DEFAULT_SCHEDULE.filter((e) => !have.has(e.title));
-    for (const e of toAdd) {
-      await pool.query(
-        `INSERT INTO parish_events
-           (id, parish_id, title, description, event_type, event_date, start_time, end_time, location, is_all_day, recurrence, recurrence_end, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8,$9,$10,NULL,$11)`,
-        [uuid(), config.parish.id, e.title, e.description || null, e.event_type, e.event_date,
-         e.start_time || null, e.location || null, e.is_all_day, e.recurrence, req.user.id]
-      );
-    }
+    // Inserts are independent (duplicates already filtered) — run concurrently.
+    await Promise.all(toAdd.map((e) => pool.query(
+      `INSERT INTO parish_events
+         (id, parish_id, title, description, event_type, event_date, start_time, end_time, location, is_all_day, recurrence, recurrence_end, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,NULL,$8,$9,$10,NULL,$11)`,
+      [uuid(), config.parish.id, e.title, e.description || null, e.event_type, e.event_date,
+       e.start_time || null, e.location || null, e.is_all_day, e.recurrence, req.user.id]
+    )));
     await auditLog(req.user.id, "seed_default_events", "parish_event", null, getClientIp(req));
     res.json({ success: true, data: { inserted: toAdd.length, skipped: DEFAULT_SCHEDULE.length - toAdd.length } });
   } catch (err) {
