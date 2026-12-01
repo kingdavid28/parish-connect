@@ -10,13 +10,14 @@ import {
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "../components/ui/select";
-import { Loader2, PhilippinePeso, Plus, FileDown } from "lucide-react";
+import { Loader2, PhilippinePeso, Plus, FileDown , Printer } from "lucide-react";
 import { toast } from "sonner";
 import { API } from "../config";
 import ImageLightbox from "../components/ImageLightbox";
 import GcashPaymentDetails from "../components/GcashPaymentDetails";
 import { buildMemberStatementPdf } from "../lib/financeReportPdf";
 import { useParishConfig } from "../context/ParishConfigContext";
+import { downloadAcknowledgmentReceipt } from "../lib/receiptPdf";
 
 const MONTHS_FULL = ["January","February","March","April","May","June",
   "July","August","September","October","November","December"];
@@ -25,7 +26,7 @@ const getToken = () =>
 
 interface Payment {
   id: string; month: number; amount: number; method: string;
-  reference: string | null; receipt_url: string | null;
+  reference: string | null; receipt_url: string | null; receipt_no: string | null;
   status: "confirmed" | "pending" | "rejected" | "voided"; created_at: string;
   voided_at: string | null; void_reason: string | null;
 }
@@ -289,6 +290,16 @@ export default function MyDues() {
                               {p.receipt_url && (
                                 <> · <button type="button" className="text-primary hover:underline"
                                   onClick={() => setLightboxUrl(p.receipt_url!)}>receipt</button></>
+                              )}
+                              {p.status === "confirmed" && p.receipt_no && (
+                                <> · <button type="button" className="text-primary hover:underline inline-flex items-center gap-0.5"
+                                  title={`Download acknowledgment receipt ${p.receipt_no}`}
+                                  onClick={() => void downloadAcknowledgmentReceipt({
+                                    payment: { ...p, month: `${ledger?.year ?? year}-${String(m.month).padStart(2, "0")}` },
+                                    donorName: ledger?.donor?.name || "Donor",
+                                    parish,
+                                  })}>
+                                  <Printer className="h-3 w-3" /> {p.receipt_no}</button></>
                               )}
                               {p.status === "pending" && (
                                 <Badge className="ml-1.5 bg-amber-100 text-amber-800 border-0 text-xs">pending</Badge>

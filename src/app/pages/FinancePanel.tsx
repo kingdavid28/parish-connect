@@ -16,7 +16,7 @@ import {
 } from "../components/ui/table";
 import {
   Plus, Pencil, Trash2, Search, Loader2, Users, PiggyBank,
-  ChevronLeft, ChevronRight, PhilippinePeso, Upload, Download, FileDown,
+  ChevronLeft, ChevronRight, PhilippinePeso, Upload, Download, FileDown, Printer,
 } from "lucide-react";
 import { toast } from "sonner";
 import { API } from "../config";
@@ -25,6 +25,7 @@ import { proxyImageUrl } from "../lib/imageProxy";
 import { parseDonorsCsv, DONORS_CSV_TEMPLATE } from "../lib/parseCsv";
 import { buildAdminMonthlyReportPdf, buildAdminReportPdf, type AdminReportData } from "../lib/financeReportPdf";
 import { useParishConfig } from "../context/ParishConfigContext";
+import { downloadAcknowledgmentReceipt } from "../lib/receiptPdf";
 import UserAccountField from "../components/UserAccountField";
 
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -53,7 +54,7 @@ interface Payment {
   reference: string | null; receipt_url: string | null; receipt_no: string | null;
   status: "confirmed" | "pending" | "rejected" | "voided"; created_at: string;
   voided_at: string | null; void_reason: string | null; voided_by: string | null;
-  reversal_of: string | null;
+  reversal_of: string | null; recorded_by_name?: string | null;
 }
 interface Ledger {
   donor: Donor; year: number; expected: number; months: LedgerMonth[];
@@ -1376,6 +1377,17 @@ export default function FinancePanel() {
                     {/* Voided and rejected payments are terminal — never edited or re-voided. */}
                     {(p.status === "confirmed" || p.status === "pending") && (
                       <div className="flex gap-1">
+                        {p.status === "confirmed" && p.receipt_no && (
+                          <Button variant="ghost" size="sm" aria-label="Print acknowledgment receipt" title={`Print receipt ${p.receipt_no}`}
+                            onClick={() => void downloadAcknowledgmentReceipt({
+                              payment: { ...p, month: `${ledgerYear}-${String(p.month).padStart(2, "0")}` },
+                              donorName: ledger?.donor?.name || "Donor",
+                              parish,
+                              receivedBy: p.recorded_by_name || null,
+                            })}>
+                            <Printer className="h-4 w-4" />
+                          </Button>
+                        )}
                         <Button variant="ghost" size="sm" onClick={() => openPaymentForm(detailMonth.month, p)} aria-label="Edit payment">
                           <Pencil className="h-4 w-4" />
                         </Button>

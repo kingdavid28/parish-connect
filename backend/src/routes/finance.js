@@ -672,7 +672,7 @@ router.get("/contributions/pending", ...adminOnly, async (req, res) => {
 router.post("/payments/:id/approve", ...adminOnly, async (req, res) => {
   if (!financeEnabled(res)) return;
   try {
-    const { outcome, warnings, payment, donorId } = await withTransaction((client) =>
+    const { outcome, warnings, payment, donorId, receiptNo } = await withTransaction((client) =>
       approvePaymentTx(client, req)
     );
 
@@ -701,7 +701,7 @@ router.post("/payments/:id/approve", ...adminOnly, async (req, res) => {
     }
     if (payment.submitted_by) {
       await sendWebPushToUser(payment.submitted_by, {
-        ...approvalContent(payment),
+        ...approvalContent(payment, receiptNo),
         category: "finance",
         tag: `contribution-approved-${req.params.id}`,
       });
@@ -750,13 +750,15 @@ async function donorMatchWarnings(client, donorId, payment) {
 }
 
 // Shared title/body/url for approval notifications (in-app + push).
-function approvalContent(payment) {
+function approvalContent(payment, receiptNo) {
   const gcash = payment.method === "gcash";
+  const base = gcash
+    ? "Your GCash contribution was verified and recorded. 10 GBless has been added to your wallet."
+    : "Your contribution report was approved and recorded.";
+  const body = receiptNo ? `${base} Official receipt No. ${receiptNo}.` : base;
   return {
     title: gcash ? "Contribution verified — 10 GBless awarded" : "Contribution approved",
-    body: gcash
-      ? "Your GCash contribution was verified and recorded. 10 GBless has been added to your wallet."
-      : "Your contribution report was approved and recorded.",
+    body,
     url: `${config.appBasePath}${gcash ? "/wallet" : "/dues"}`,
   };
 }
@@ -811,12 +813,6 @@ async function approvePaymentTx(client, req) {
       client
     );
   }
-  if (payment.submitted_by) {
-    await createInAppNotification(payment.submitted_by, {
-      ...approvalContent(payment),
-      category: "finance",
-    }, client);
-  }
   let receiptNo = null;
   try {
     receiptNo = await ensureReceiptNo(client, {
@@ -825,6 +821,12 @@ async function approvePaymentTx(client, req) {
     });
   } catch (err) {
     console.error("ensureReceiptNo error (non-fatal):", err.message);
+  }
+  if (payment.submitted_by) {
+    await createInAppNotification(payment.submitted_by, {
+      ...approvalContent(payment, receiptNo),
+      category: "finance",
+    }, client);
   }
   await auditLog(req.user.id, "approve_payment", "contribution_payment", req.params.id, getClientIp(req), client, {
     before: { status: "pending", donor_id: payment.donor_id },
@@ -836,7 +838,7 @@ async function approvePaymentTx(client, req) {
       receipt_no: receiptNo,
     },
   });
-  return { outcome: "approved", payment, donorId };
+  return { outcome: "approved", payment, donorId, receiptNo };
 }
 
 // POST /api/finance/payments/:id/reject — reject a member-reported payment (admin)
