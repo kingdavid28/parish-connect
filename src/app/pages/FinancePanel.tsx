@@ -284,16 +284,71 @@ function SummaryTotals({ summary }: Readonly<SummaryTotalsProps>) {
           <p className={`text-lg font-semibold ${hasUnpaid ? "text-amber-600" : ""}`}>{unpaid}</p>
         </div>
       </div>
-      {summary.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {summary.map((r) => (
-            <Badge key={r.bec_id ?? `name-${r.bec_name}`} variant="secondary" className="font-normal">
-              {r.bec_name}: {peso(r.collected)}/{peso(r.expected_due)} · {r.paid}/{r.donors} complete
-            </Badge>
-          ))}
-        </div>
-      )}
+      {summary.length > 0 && <BecRollup summary={summary} />}
     </>
+  );
+}
+
+function becRate(r: SummaryRow): number {
+  const due = Number(r.expected_due);
+  return due > 0 ? Math.min(Number(r.collected) / due, 1) : 0;
+}
+
+/** Per-BEC collection rollup: sorted by collection rate, progress bars, empty BECs collapsed. */
+function BecRollup({ summary }: Readonly<{ summary: SummaryRow[] }>) {
+  const [showEmpty, setShowEmpty] = useState(false);
+  const rows = [...summary].sort((a, b) => {
+    const aActive = a.donors > 0 ? 1 : 0;
+    const bActive = b.donors > 0 ? 1 : 0;
+    if (aActive !== bActive) return bActive - aActive;
+    return becRate(b) - becRate(a) || Number(b.collected) - Number(a.collected);
+  });
+  const active = rows.filter((r) => r.donors > 0);
+  const empty = rows.filter((r) => r.donors === 0);
+  const visible = showEmpty ? rows : active;
+
+  return (
+    <div className="rounded-lg border">
+      <div className="flex items-center justify-between border-b px-3 py-2">
+        <p className="text-xs font-medium text-gray-600">
+          Per-BEC collections · {active.length} active{empty.length > 0 && ` · ${empty.length} without donors`}
+        </p>
+        {empty.length > 0 && (
+          <button type="button" className="text-xs text-primary hover:underline"
+            onClick={() => setShowEmpty((v) => !v)}>
+            {showEmpty ? "Hide empty BECs" : `Show all ${rows.length}`}
+          </button>
+        )}
+      </div>
+      <ul className="divide-y">
+        {visible.map((r) => {
+          const rate = becRate(r);
+          const pct = Math.round(rate * 100);
+          const complete = r.donors > 0 && r.paid === r.donors;
+          const barColor = complete ? "bg-emerald-500" : rate >= 0.5 ? "bg-blue-500" : rate > 0 ? "bg-amber-500" : "bg-gray-300";
+          return (
+            <li key={r.bec_id ?? `name-${r.bec_name}`} className="px-3 py-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <p className="text-sm font-medium truncate">{r.bec_name}</p>
+                <p className="text-xs text-gray-500 shrink-0 tabular-nums">
+                  <span className="font-semibold text-gray-800">{peso(r.collected)}</span>
+                  {Number(r.expected_due) > 0 && ` / ${peso(r.expected_due)}`}
+                  {" · "}{r.paid}/{r.donors} complete
+                </p>
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                <div className="h-1.5 flex-1 rounded-full bg-gray-100 overflow-hidden">
+                  <div className={`h-full rounded-full transition-all ${barColor}`} style={{ width: `${pct}%` }} />
+                </div>
+                <span className={`text-[11px] tabular-nums w-9 text-right ${complete ? "text-emerald-600 font-semibold" : "text-gray-500"}`}>
+                  {Number(r.expected_due) > 0 ? `${pct}%` : "—"}
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
 
