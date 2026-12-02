@@ -75,6 +75,7 @@ export interface ParishBranding {
   contactEmail?: string;
   contactPhone?: string;
   facebookUrl?: string;
+  diocese?: string;
 }
 
 export interface FeatureFlags {
@@ -99,6 +100,7 @@ export const DEFAULT_PARISH: ParishBranding = {
   established: env.VITE_PARISH_ESTABLISHED || "",
   contactEmail: env.VITE_PARISH_CONTACT_EMAIL || "",
   contactPhone: env.VITE_PARISH_CONTACT_PHONE || "",
+  diocese: env.VITE_PARISH_DIOCESE || "",
   facebookUrl: env.VITE_PARISH_FACEBOOK_URL || "",
 };
 

@@ -62,6 +62,7 @@ module.exports = {
     established: process.env.PARISH_ESTABLISHED || "",
     contactEmail: process.env.PARISH_CONTACT_EMAIL || "",
     contactPhone: process.env.PARISH_CONTACT_PHONE || "",
+    diocese: process.env.PARISH_DIOCESE || "",
     facebookUrl: process.env.PARISH_FACEBOOK_URL || "",
     languageNotes:
       process.env.PARISH_LANGUAGE_NOTES ||

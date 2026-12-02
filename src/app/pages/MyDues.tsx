@@ -17,7 +17,7 @@ import ImageLightbox from "../components/ImageLightbox";
 import GcashPaymentDetails from "../components/GcashPaymentDetails";
 import { buildMemberStatementPdf } from "../lib/financeReportPdf";
 import { useParishConfig } from "../context/ParishConfigContext";
-import { downloadAcknowledgmentReceipt } from "../lib/receiptPdf";
+import ReceiptPrintDialog, { type ReceiptPaymentInfo } from "../components/ReceiptPrintDialog";
 
 const MONTHS_FULL = ["January","February","March","April","May","June",
   "July","August","September","October","November","December"];
@@ -65,6 +65,7 @@ export default function MyDues() {
   const [ledger, setLedger] = useState<MyLedger | null>(null);
   const [loading, setLoading] = useState(true);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
+  const [receiptPayment, setReceiptPayment] = useState<ReceiptPaymentInfo | null>(null);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [gcashInfo, setGcashInfo] = useState<GcashInfo | null>(null);
   const [loadingGcashInfo, setLoadingGcashInfo] = useState(true);
@@ -293,11 +294,10 @@ export default function MyDues() {
                               )}
                               {p.status === "confirmed" && p.receipt_no && (
                                 <> · <button type="button" className="text-primary hover:underline inline-flex items-center gap-0.5"
-                                  title={`Download acknowledgment receipt ${p.receipt_no}`}
-                                  onClick={() => void downloadAcknowledgmentReceipt({
-                                    payment: { ...p, month: `${ledger?.year ?? year}-${String(m.month).padStart(2, "0")}` },
-                                    donorName: ledger?.donor?.name || "Donor",
-                                    parish,
+                                  title={`Print acknowledgment receipt ${p.receipt_no}`}
+                                  onClick={() => setReceiptPayment({
+                                    ...p, receipt_no: p.receipt_no ?? null,
+                                    month: `${year}-${String(m.month).padStart(2, "0")}`,
                                   })}>
                                   <Printer className="h-3 w-3" /> {p.receipt_no}</button></>
                               )}
@@ -440,6 +440,8 @@ export default function MyDues() {
         </DialogContent>
       </Dialog>
 
+      <ReceiptPrintDialog open={!!receiptPayment} onOpenChange={(o) => !o && setReceiptPayment(null)}
+        payment={receiptPayment} donorName={ledger?.donor?.name || "Donor"} parish={parish} />
       <ImageLightbox src={lightboxUrl} alt="Payment receipt" onClose={() => setLightboxUrl(null)} />
     </div>
   );

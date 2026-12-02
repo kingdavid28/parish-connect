@@ -25,7 +25,7 @@ import { proxyImageUrl } from "../lib/imageProxy";
 import { parseDonorsCsv, DONORS_CSV_TEMPLATE } from "../lib/parseCsv";
 import { buildAdminMonthlyReportPdf, buildAdminReportPdf, type AdminReportData } from "../lib/financeReportPdf";
 import { useParishConfig } from "../context/ParishConfigContext";
-import { downloadAcknowledgmentReceipt } from "../lib/receiptPdf";
+import ReceiptPrintDialog, { type ReceiptPaymentInfo } from "../components/ReceiptPrintDialog";
 import UserAccountField from "../components/UserAccountField";
 
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -560,6 +560,7 @@ export default function FinancePanel() {
   const [loadingLedger, setLoadingLedger] = useState(false);
   const [ledgerYear, setLedgerYear] = useState(now.getFullYear());
   const [detailMonth, setDetailMonth] = useState<LedgerMonth | null>(null);
+  const [receiptPayment, setReceiptPayment] = useState<(ReceiptPaymentInfo & { recorded_by_name?: string | null }) | null>(null);
 
   // Payment form (add or edit)
   const [payOpen, setPayOpen] = useState(false);
@@ -1384,6 +1385,9 @@ export default function FinancePanel() {
       </Dialog>
 
       {/* Month detail dialog */}
+      <ReceiptPrintDialog open={!!receiptPayment} onOpenChange={(o) => !o && setReceiptPayment(null)}
+        payment={receiptPayment} donorName={ledger?.donor?.name || "Donor"}
+        receivedBy={receiptPayment?.recorded_by_name || null} parish={parish} />
       <Dialog open={!!detailMonth} onOpenChange={(o) => !o && setDetailMonth(null)}>
         <DialogContent className="max-w-md">
           {detailMonth && ledger && (
@@ -1434,11 +1438,9 @@ export default function FinancePanel() {
                       <div className="flex gap-1">
                         {p.status === "confirmed" && p.receipt_no && (
                           <Button variant="ghost" size="sm" aria-label="Print acknowledgment receipt" title={`Print receipt ${p.receipt_no}`}
-                            onClick={() => void downloadAcknowledgmentReceipt({
-                              payment: { ...p, month: `${ledgerYear}-${String(p.month).padStart(2, "0")}` },
-                              donorName: ledger?.donor?.name || "Donor",
-                              parish,
-                              receivedBy: p.recorded_by_name || null,
+                            onClick={() => setReceiptPayment({
+                              ...p, receipt_no: p.receipt_no ?? null,
+                              month: `${ledgerYear}-${String(p.month).padStart(2, "0")}`,
                             })}>
                             <Printer className="h-4 w-4" />
                           </Button>

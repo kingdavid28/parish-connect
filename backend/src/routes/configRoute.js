@@ -25,6 +25,7 @@ router.get("/", (req, res) => {
         established: config.parish.established,
         contactEmail: config.parish.contactEmail,
         contactPhone: config.parish.contactPhone,
+        diocese: config.parish.diocese,
         facebookUrl: config.parish.facebookUrl,
       },
       appUrl: config.appUrl,
