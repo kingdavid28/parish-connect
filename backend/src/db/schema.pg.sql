@@ -222,6 +222,21 @@ ALTER TABLE contribution_payments ADD COLUMN IF NOT EXISTS receipt_no VARCHAR(50
 CREATE UNIQUE INDEX IF NOT EXISTS uq_payments_receipt_no
   ON contribution_payments(receipt_no) WHERE receipt_no IS NOT NULL;
 
+-- Pre-numbered blank receipt stock: numbers allocated server-side when the
+-- office prints blank receipt sheets; consumed when a manual payment entry
+-- references the physical slip's number. Never auto-released on void —
+-- mirrors paper booklet control.
+CREATE TABLE IF NOT EXISTS receipt_blanks (
+  id               VARCHAR(36) PRIMARY KEY,
+  receipt_no       VARCHAR(50) NOT NULL UNIQUE,
+  printed_by       VARCHAR(36) NULL REFERENCES users(id) ON DELETE SET NULL,
+  printed_at       TIMESTAMP   NOT NULL DEFAULT NOW(),
+  used_payment_id  VARCHAR(36) NULL REFERENCES contribution_payments(id) ON DELETE SET NULL,
+  created_at       TIMESTAMP   NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_receipt_blanks_unused
+  ON receipt_blanks(receipt_no) WHERE used_payment_id IS NULL;
+
 -- Dedup log so the reminder cron never double-notifies a donor/month.
 CREATE TABLE IF NOT EXISTS contribution_reminders (
   donor_id VARCHAR(36) NOT NULL REFERENCES donors(id) ON DELETE CASCADE,

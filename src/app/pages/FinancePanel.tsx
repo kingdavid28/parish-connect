@@ -26,6 +26,9 @@ import { parseDonorsCsv, DONORS_CSV_TEMPLATE } from "../lib/parseCsv";
 import { buildAdminMonthlyReportPdf, buildAdminReportPdf, type AdminReportData } from "../lib/financeReportPdf";
 import { useParishConfig } from "../context/ParishConfigContext";
 import ReceiptPrintDialog, { type ReceiptPaymentInfo } from "../components/ReceiptPrintDialog";
+import RecordDonationDialog from "../components/RecordDonationDialog";
+import PrintBlanksDialog from "../components/PrintBlanksDialog";
+import { downloadReceiptBatch, type ReceiptFormData } from "../lib/receiptPdf";
 import UserAccountField from "../components/UserAccountField";
 
 const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
@@ -561,6 +564,12 @@ export default function FinancePanel() {
   const [ledgerYear, setLedgerYear] = useState(now.getFullYear());
   const [detailMonth, setDetailMonth] = useState<LedgerMonth | null>(null);
   const [receiptPayment, setReceiptPayment] = useState<(ReceiptPaymentInfo & { recorded_by_name?: string | null }) | null>(null);
+  const [receiptDonorName, setReceiptDonorName] = useState("Donor");
+  const [recordDonationOpen, setRecordDonationOpen] = useState(false);
+  const [blanksOpen, setBlanksOpen] = useState(false);
+  // 3-up batch print queue — edited form data per payment, max 3 per sheet.
+  const [batchQueue, setBatchQueue] = useState<{ payment: ReceiptPaymentInfo; formData: ReceiptFormData; donorName: string }[]>([]);
+  const [printingBatch, setPrintingBatch] = useState(false);
 
   // Payment form (add or edit)
   const [payOpen, setPayOpen] = useState(false);
@@ -1154,6 +1163,12 @@ export default function FinancePanel() {
                 <Input id="donor-search" name="donorSearch" value={donorSearch} onChange={(e) => { setDonorSearch(e.target.value); setDonorPage(1); }}
                   placeholder="Search name or address…" className="pl-8 h-9 w-[200px]" aria-label="Search donors" />
               </div>
+              <Button size="sm" className="bg-emerald-600 hover:bg-emerald-700" onClick={() => setRecordDonationOpen(true)}>
+                <PhilippinePeso className="h-4 w-4 mr-1" /> Record Donation
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setBlanksOpen(true)} title="Print pre-numbered blank receipts">
+                <Printer className="h-4 w-4 mr-1" /> Blanks
+              </Button>
               <Button variant="outline" size="sm" onClick={() => { setImportRows([]); setImportErrors([]); setImportOpen(true); }}>
                 <Upload className="h-4 w-4 mr-1" /> Import
               </Button>
@@ -1386,8 +1401,47 @@ export default function FinancePanel() {
 
       {/* Month detail dialog */}
       <ReceiptPrintDialog open={!!receiptPayment} onOpenChange={(o) => !o && setReceiptPayment(null)}
-        payment={receiptPayment} donorName={ledger?.donor?.name || "Donor"}
-        receivedBy={receiptPayment?.recorded_by_name || null} parish={parish} />
+        payment={receiptPayment} donorName={receiptDonorName}
+        receivedBy={receiptPayment?.recorded_by_name || null} parish={parish}
+        batchFull={batchQueue.length >= 3}
+        onAddToBatch={(payment, formData) => {
+          setBatchQueue((q) => q.length >= 3 ? q : [...q, { payment, formData, donorName: receiptDonorName }]);
+          toast.success(`Added to batch sheet (${Math.min(batchQueue.length + 1, 3)}/3)`);
+        }} />
+      <RecordDonationDialog open={recordDonationOpen} onOpenChange={setRecordDonationOpen}
+        onSaved={(payment, name) => {
+          void fetchDonors(); void fetchSummary(); void fetchPending();
+          if (payment) {
+            setReceiptDonorName(name);
+            setReceiptPayment(payment);
+          }
+        }} />
+      <PrintBlanksDialog open={blanksOpen} onOpenChange={setBlanksOpen} parish={parish} />
+
+      {/* Floating batch bar — visible while the 3-up sheet has queued receipts */}
+      {batchQueue.length > 0 && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 rounded-xl border bg-white shadow-lg px-4 py-3 flex flex-wrap items-center gap-2 max-w-[95vw]">
+          <span className="text-sm font-medium">Batch sheet · {batchQueue.length}/3</span>
+          {batchQueue.map((item, i) => (
+            <span key={`${item.payment.receipt_no}-${i}`} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2.5 py-1 text-xs">
+              {item.donorName}
+              <button type="button" aria-label={`Remove ${item.donorName}`} className="text-gray-400 hover:text-red-500"
+                onClick={() => setBatchQueue((q) => q.filter((_, j) => j !== i))}>×</button>
+            </span>
+          ))}
+          <Button size="sm" disabled={printingBatch}
+            onClick={() => {
+              setPrintingBatch(true);
+              void downloadReceiptBatch(batchQueue.map((q) => q.formData), parish)
+                .then(() => { setBatchQueue([]); toast.success("Batch sheet downloaded"); })
+                .catch(() => toast.error("Could not generate the batch PDF"))
+                .finally(() => setPrintingBatch(false));
+            }}>
+            <Printer className="h-4 w-4 mr-1" /> Print sheet
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setBatchQueue([])}>Clear</Button>
+        </div>
+      )}
       <Dialog open={!!detailMonth} onOpenChange={(o) => !o && setDetailMonth(null)}>
         <DialogContent className="max-w-md">
           {detailMonth && ledger && (
@@ -1438,10 +1492,13 @@ export default function FinancePanel() {
                       <div className="flex gap-1">
                         {p.status === "confirmed" && p.receipt_no && (
                           <Button variant="ghost" size="sm" aria-label="Print acknowledgment receipt" title={`Print receipt ${p.receipt_no}`}
-                            onClick={() => setReceiptPayment({
-                              ...p, receipt_no: p.receipt_no ?? null,
-                              month: `${ledgerYear}-${String(p.month).padStart(2, "0")}`,
-                            })}>
+                            onClick={() => {
+                              setReceiptDonorName(ledger?.donor?.name || "Donor");
+                              setReceiptPayment({
+                                ...p, receipt_no: p.receipt_no ?? null,
+                                month: `${ledgerYear}-${String(p.month).padStart(2, "0")}`,
+                              });
+                            }}>
                             <Printer className="h-4 w-4" />
                           </Button>
                         )}

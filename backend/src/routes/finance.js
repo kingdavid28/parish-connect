@@ -772,7 +772,12 @@ async function approvePaymentTx(client, req) {
   );
   const payment = rows[0];
   if (!payment) return { outcome: "not_found", payment: null, donorId: null };
-  if (payment.submitted_by === req.user.id) return { outcome: "self_review", payment, donorId: null };
+  // Segregation of duties: only a superadmin may approve their own report,
+  // and the approval is flagged in the audit trail for later review.
+  if (payment.submitted_by === req.user.id && req.user.role !== "superadmin") {
+    return { outcome: "self_review", payment, donorId: null };
+  }
+  const selfApproved = payment.submitted_by === req.user.id;
   if (payment.method === "gcash" && req.body?.gcash_verified !== true) {
     return { outcome: "verification_required", payment, donorId: null };
   }
@@ -836,6 +841,7 @@ async function approvePaymentTx(client, req) {
       recorded_by: req.user.id,
       gcash_verified: payment.method === "gcash",
       receipt_no: receiptNo,
+      ...(selfApproved ? { self_approved: true } : {}),
     },
   });
   return { outcome: "approved", payment, donorId, receiptNo };
@@ -937,14 +943,17 @@ router.get("/contributions", ...adminOnly, async (req, res) => {
 router.post("/payments", ...adminOnly, upload.single("receipt"), async (req, res) => {
   if (!financeEnabled(res)) return;
   const body = req.body || {};
-  const donorId = String(body.donor_id || "").trim();
+  let donorId = String(body.donor_id || "").trim();
+  const newDonorName = String(body.new_donor_name || "").trim();
+  const manualReceiptNo = String(body.receipt_no || "").trim() || null;
   const year = Number.parseInt(body.year, 10);
   const month = Number.parseInt(body.month, 10);
   const amount = Number.parseFloat(body.amount);
   const method = VALID_METHODS.has(String(body.method)) ? String(body.method) : "cash";
   const reference = String(body.reference || "").trim() || null;
 
-  if (!donorId) return badRequest(res, "donor_id is required");
+  if (!donorId && !newDonorName) return badRequest(res, "donor_id or new_donor_name is required");
+  if (newDonorName && newDonorName.length > 120) return badRequest(res, "new_donor_name is too long");
   if (!validYear(year)) return badRequest(res, "year is required");
   if (!validMonth(month)) return badRequest(res, "month must be 1-12");
   if (!Number.isFinite(amount) || amount <= 0 || amount >= 1000000) {
@@ -962,20 +971,111 @@ router.post("/payments", ...adminOnly, upload.single("receipt"), async (req, res
 
   const id = uuid();
   try {
-    await withTransaction(async (client) => {
+    const result = await withTransaction(async (client) => {
+      // Walk-in donors are created on the fly inside the same transaction.
+      if (!donorId) {
+        donorId = uuid();
+        await client.query(
+          `INSERT INTO donors (id, name, user_id, is_active, created_by) VALUES ($1,$2,NULL,1,$3)`,
+          [donorId, newDonorName, req.user.id]
+        );
+        await auditLog(req.user.id, "create_donor", "donor", donorId, getClientIp(req), client, {
+          name: newDonorName, walk_in: true, created_by: req.user.id,
+        });
+      }
+
+      // Manual receipt numbers must come from unused printed-blank stock.
+      let blankRow = null;
+      if (manualReceiptNo) {
+        const { rows: blanks } = await client.query(
+          "SELECT id FROM receipt_blanks WHERE receipt_no = $1 AND used_payment_id IS NULL FOR UPDATE",
+          [manualReceiptNo]
+        );
+        blankRow = blanks[0] || null;
+        if (!blankRow) return { error: "Receipt number is not in unused blank stock" };
+      }
+
       await client.query(
-        `INSERT INTO contribution_payments (id, donor_id, year, month, amount, method, reference, receipt_url, recorded_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-        [id, donorId, year, month, amount, method, reference, receiptUrl, req.user.id]
+        `INSERT INTO contribution_payments (id, donor_id, year, month, amount, method, reference, receipt_url, recorded_by, receipt_no)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        [id, donorId, year, month, amount, method, reference, receiptUrl, req.user.id, manualReceiptNo]
       );
-      const receiptNo = await ensureReceiptNo(client, { id, year, month, status: "confirmed", receipt_no: null });
+      let receiptNo = manualReceiptNo;
+      if (manualReceiptNo) {
+        // Consume the blank — never released, even if the payment is later
+        // voided (the physical slip is already written on).
+        await client.query(
+          "UPDATE receipt_blanks SET used_payment_id = $1 WHERE id = $2",
+          [id, blankRow.id]
+        );
+      } else {
+        receiptNo = await ensureReceiptNo(client, { id, year, month, status: "confirmed", receipt_no: null });
+      }
       await auditLog(req.user.id, "record_payment", "contribution_payment", id, getClientIp(req), client, {
-        amount, method, reference, receipt_no: receiptNo,
+        amount, method, reference, receipt_no: receiptNo, manual_receipt: Boolean(manualReceiptNo),
       });
+      return { receiptNo };
     });
-    res.status(201).json({ success: true, message: "Payment recorded", data: { id } });
+    if (result?.error) return badRequest(res, result.error);
+    res.status(201).json({ success: true, message: "Payment recorded", data: { id, donor_id: donorId, receipt_no: result.receiptNo } });
   } catch (err) {
     serverError(res, "Payment record error", err);
+  }
+});
+
+// POST /api/finance/receipt-blanks — allocate + record a batch of blank
+// receipt numbers for printing (admin). Body: { count: 1-30 }
+router.post("/receipt-blanks", ...adminOnly, async (req, res) => {
+  if (!financeEnabled(res)) return;
+  const count = Number.parseInt(req.body?.count, 10);
+  if (!Number.isInteger(count) || count < 1 || count > 30) {
+    return badRequest(res, "count must be between 1 and 30");
+  }
+  const year = new Date().getFullYear();
+  try {
+    const numbers = await withTransaction(async (client) => {
+      const allocated = [];
+      for (let i = 0; i < count; i++) {
+        // Sequential allocation inside one transaction — single-writer
+        // parish-office scale makes races negligible.
+        const no = await nextReceiptNo(client, year);
+        await client.query(
+          "INSERT INTO receipt_blanks (id, receipt_no, printed_by) VALUES ($1,$2,$3)",
+          [uuid(), no, req.user.id]
+        );
+        allocated.push(no);
+      }
+      await auditLog(req.user.id, "print_blank_receipts", "receipt_blank", null, getClientIp(req), client, {
+        count, first: allocated[0], last: allocated[allocated.length - 1],
+      });
+      return allocated;
+    });
+    res.status(201).json({ success: true, data: { receipt_numbers: numbers } });
+  } catch (err) {
+    serverError(res, "Blank receipt allocation error", err);
+  }
+});
+
+// GET /api/finance/receipt-blanks?status=unused|used|all (admin)
+router.get("/receipt-blanks", ...adminOnly, async (req, res) => {
+  if (!financeEnabled(res)) return;
+  const status = String(req.query.status || "unused");
+  const where = status === "unused" ? "WHERE b.used_payment_id IS NULL"
+    : status === "used" ? "WHERE b.used_payment_id IS NOT NULL" : "";
+  try {
+    const { rows } = await pool.query(
+      `SELECT b.id, b.receipt_no, b.printed_at, b.used_payment_id, u.name AS printed_by_name
+       FROM receipt_blanks b LEFT JOIN users u ON u.id = b.printed_by
+       ${where} ORDER BY b.receipt_no DESC LIMIT 200`
+    );
+    const { rows: counts } = await pool.query(
+      `SELECT COUNT(*) FILTER (WHERE used_payment_id IS NULL)::int AS unused,
+              COUNT(*)::int AS total
+       FROM receipt_blanks`
+    );
+    res.json({ success: true, data: { items: rows, unused: Number(counts[0]?.unused || 0), total: Number(counts[0]?.total || 0) } });
+  } catch (err) {
+    serverError(res, "Blank receipt list error", err);
   }
 });
 
@@ -1011,9 +1111,14 @@ async function withTransaction(fn) {
 const RECEIPT_PREFIX = "RCPT";
 
 async function nextReceiptNo(client, year) {
+  // Blank-receipt stock shares the same sequence — scan both tables or
+  // auto-issued numbers would collide with printed blanks.
   const { rows } = await client.query(
-    `SELECT receipt_no FROM contribution_payments
-     WHERE receipt_no LIKE $1 ORDER BY receipt_no DESC LIMIT 1`,
+    `SELECT receipt_no FROM (
+       SELECT receipt_no FROM contribution_payments WHERE receipt_no LIKE $1
+       UNION ALL
+       SELECT receipt_no FROM receipt_blanks WHERE receipt_no LIKE $1
+     ) seq ORDER BY receipt_no DESC LIMIT 1`,
     [`${RECEIPT_PREFIX}-${year}-%`]
   );
   let seq = 1;

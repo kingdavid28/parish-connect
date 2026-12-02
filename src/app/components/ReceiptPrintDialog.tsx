@@ -12,7 +12,7 @@ import {
 import { Loader, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { ParishBranding } from "../config";
-import { amountToWords, downloadAcknowledgmentReceipt, type ReceiptFormData } from "../lib/receiptPdf";
+import { amountToWords, downloadReceiptBatch, type ReceiptFormData } from "../lib/receiptPdf";
 
 export interface ReceiptPaymentInfo {
   receipt_no: string | null;
@@ -31,6 +31,9 @@ interface Props {
   donorName: string;
   receivedBy?: string | null;
   parish: ParishBranding;
+  /** When provided, an "Add to batch sheet" action appears (admin batch printing). */
+  onAddToBatch?: (payment: ReceiptPaymentInfo, formData: ReceiptFormData) => void;
+  batchFull?: boolean;
 }
 
 interface ParticularEdit {
@@ -61,7 +64,7 @@ const pesoNum = (raw: string): number => {
 };
 
 /** Pre-print editable dialog — fill in the receipt like the paper form, then download. */
-export default function ReceiptPrintDialog({ open, onOpenChange, payment, donorName, receivedBy, parish }: Readonly<Props>) {
+export default function ReceiptPrintDialog({ open, onOpenChange, payment, donorName, receivedBy, parish, onAddToBatch, batchFull }: Readonly<Props>) {
   const [date, setDate] = useState("");
   const [from, setFrom] = useState("");
   const [amount, setAmount] = useState("");
@@ -119,19 +122,19 @@ export default function ReceiptPrintDialog({ open, onOpenChange, payment, donorN
     if (!wordsTouched) setWords(amountToWords(pesoNum(v)));
   };
 
-  const download = async () => {
-    if (!payment) return;
+  const buildFormData = (): ReceiptFormData | null => {
+    if (!payment) return null;
     const filledRows = rows.filter((r) => r.label.trim());
     if (filledRows.length === 0) {
       toast.error("Add at least one particular");
-      return;
+      return null;
     }
     const totalAmount = total || pesoNum(amount);
     if (totalAmount <= 0) {
       toast.error("Enter an amount greater than zero");
-      return;
+      return null;
     }
-    const data: ReceiptFormData = {
+    return {
       receiptNo: payment.receipt_no || "",
       date: longDate(date),
       receivedFrom: from.trim(),
@@ -148,9 +151,14 @@ export default function ReceiptPrintDialog({ open, onOpenChange, payment, donorN
       checkNo: payForm === "check" ? checkNo.trim() : "",
       checkDate: payForm === "check" ? checkDate.trim() : "",
     };
+  };
+
+  const download = async () => {
+    const data = buildFormData();
+    if (!data) return;
     setDownloading(true);
     try {
-      await downloadAcknowledgmentReceipt(data, parish);
+      await downloadReceiptBatch([data], parish, "acknowledgment-receipt");
       onOpenChange(false);
     } catch (err) {
       console.error("receipt pdf error", err);
@@ -158,6 +166,13 @@ export default function ReceiptPrintDialog({ open, onOpenChange, payment, donorN
     } finally {
       setDownloading(false);
     }
+  };
+
+  const addToBatch = () => {
+    const data = buildFormData();
+    if (!data || !payment || !onAddToBatch) return;
+    onAddToBatch(payment, data);
+    onOpenChange(false);
   };
 
   return (
@@ -272,10 +287,18 @@ export default function ReceiptPrintDialog({ open, onOpenChange, payment, donorN
             )}
           </div>
 
-          <Button className="w-full" onClick={() => void download()} disabled={downloading}>
-            {downloading && <Loader className="h-4 w-4 mr-2 animate-spin" />}
-            Download receipt PDF
-          </Button>
+          <div className="flex gap-2">
+            <Button className="flex-1" onClick={() => void download()} disabled={downloading}>
+              {downloading && <Loader className="h-4 w-4 mr-2 animate-spin" />}
+              Download PDF
+            </Button>
+            {onAddToBatch && (
+              <Button type="button" variant="outline" className="flex-1" onClick={addToBatch}
+                disabled={batchFull} title={batchFull ? "Batch sheet is full (3/3)" : "Add to the 3-up batch sheet"}>
+                {batchFull ? "Batch full (3/3)" : "Add to batch sheet"}
+              </Button>
+            )}
+          </div>
         </div>
       </DialogContent>
     </Dialog>
