@@ -24,6 +24,28 @@ const TYPE_LABELS = {
   other: "Service Request",
 };
 
+const LEAD_TIME_MS = 20 * 60 * 60 * 1000;
+
+// Interpret a date+time as parish-local wall time and return the UTC instant.
+// Uses the Intl-derived offset for PARISH_TIMEZONE so DST-less Manila math
+// stays correct even if the configured timezone changes.
+function parishLocalToUtc(dateStr, timeStr) {
+  const tz = config.parish.timezone || "Asia/Manila";
+  // First guess: interpret as UTC, then measure the zone's wall clock there
+  // and correct by the difference (standard tz-conversion round trip).
+  const guess = Date.parse(`${dateStr}T${timeStr}:00Z`);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(guess));
+  const get = (t) => parts.find((p) => p.type === t)?.value;
+  const wallAsUtc = Date.parse(`${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}Z`);
+  return guess - (wallAsUtc - guess);
+}
+
+// Earliest submittable moment (UTC ms) for the 20-hour rule.
+const earliestMoment = () => Date.now() + LEAD_TIME_MS;
+
 function parseRequestBody(req, res) {
   const b = req.body || {};
   const type = String(b.type || "").trim();
@@ -64,6 +86,28 @@ function parseRequestBody(req, res) {
 router.post("/", async (req, res) => {
   const v = parseRequestBody(req, res);
   if (!v) return;
+
+  const isStaff = ["admin", "superadmin"].includes(req.user.role);
+
+  // Mass intentions need a specific mass time so the lead-time deadline is
+  // exact (members only — office staff can book whole-day).
+  if (!isStaff && v.type === "mass_intention" && !v.preferred_time) {
+    return res.status(400).json({ success: false, message: "Please pick a mass time — mass intentions require a specific time" });
+  }
+
+  // 20-hour minimum lead time, computed in parish-local time. Staff bypass
+  // for walk-in/phone bookings (flagged in the audit trail).
+  const momentUtc = parishLocalToUtc(v.preferred_date, v.preferred_time || "00:00");
+  const withinWindow = momentUtc < earliestMoment();
+  if (!isStaff && withinWindow) {
+    const earliest = new Date(earliestMoment());
+    return res.status(400).json({
+      success: false,
+      message: "Requests must be submitted at least 20 hours before the preferred time. For urgent intentions, please contact the parish office directly.",
+      earliest_iso: earliest.toISOString(),
+    });
+  }
+
   try {
     const id = uuid();
     const { rows } = await pool.query(
@@ -74,7 +118,8 @@ router.post("/", async (req, res) => {
       [id, config.parish.id, req.user.id, v.type, v.intention_category, v.person_name,
        v.intention_text, v.preferred_date, v.preferred_time, v.contact_phone, v.notes]
     );
-    await auditLog(req.user.id, "submit_service_request", "service_request", id, getClientIp(req));
+    await auditLog(req.user.id, "submit_service_request", "service_request", id, getClientIp(req), null,
+      isStaff && withinWindow ? { lead_time_bypass: true } : undefined);
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) {
     console.error("Submit service request error:", err.message);

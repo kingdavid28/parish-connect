@@ -292,7 +292,7 @@ export default function Services() {
         </CardContent>
       </Card>
 
-      <ServiceRequestDialog open={formOpen} onOpenChange={setFormOpen} onSubmitted={handleSubmitted} />
+      <ServiceRequestDialog open={formOpen} onOpenChange={setFormOpen} onSubmitted={handleSubmitted} bypassLeadTime={isAdmin} />
 
 
       {/* Donation QR dialog — shown after a successful submission */}

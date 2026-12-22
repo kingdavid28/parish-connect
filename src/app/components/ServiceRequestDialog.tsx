@@ -58,16 +58,55 @@ interface Props {
   onOpenChange: (open: boolean) => void;
   /** Called after a successful submission (for list refresh + donation QR). */
   onSubmitted: () => void;
+  /** Admin/superadmin submissions bypass the 20-hour lead-time rule. */
+  bypassLeadTime?: boolean;
+}
+
+const LEAD_TIME_MS = 20 * 60 * 60 * 1000;
+const PARISH_TZ = "Asia/Manila";
+
+// Same parish-local → UTC math as the server: interpret the wall clock in
+// PARISH_TZ via the Intl round-trip so the client mirrors server enforcement.
+function parishLocalToUtc(dateStr: string, timeStr: string): number {
+  const guess = Date.parse(`${dateStr}T${timeStr}:00Z`);
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: PARISH_TZ, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }).formatToParts(new Date(guess));
+  const get = (t: string) => parts.find((pt) => pt.type === t)?.value;
+  const wallAsUtc = Date.parse(`${get("year")}-${get("month")}-${get("day")}T${get("hour")}:${get("minute")}:${get("second")}Z`);
+  return guess - (wallAsUtc - guess);
+}
+
+function fmtEarliest(ms: number): string {
+  return new Date(ms).toLocaleString("en-PH", {
+    timeZone: PARISH_TZ, month: "short", day: "numeric", hour: "numeric", minute: "2-digit", hour12: true,
+  });
 }
 
 /** Mass intention / parish service request form dialog — owns its form state. */
-export default function ServiceRequestDialog({ open, onOpenChange, onSubmitted }: Readonly<Props>) {
+export default function ServiceRequestDialog({ open, onOpenChange, onSubmitted, bypassLeadTime }: Readonly<Props>) {
   const [form, setForm] = useState<ServiceFormState>(emptyForm);
   const [saving, setSaving] = useState(false);
+
+  // Live lead-time validation — mirrors the server rule (server re-checks
+  // authoritatively; this is convenience feedback while picking date/time).
+  const needsTime = form.type === "mass_intention" && !bypassLeadTime;
+  const timeMissing = needsTime && !form.preferred_time;
+  let tooSoon = false;
+  let earliestLabel = "";
+  if (!bypassLeadTime && form.preferred_date) {
+    const moment = parishLocalToUtc(form.preferred_date, form.preferred_time || "00:00");
+    const earliest = Date.now() + LEAD_TIME_MS;
+    tooSoon = moment < earliest;
+    earliestLabel = fmtEarliest(earliest);
+  }
+  const blocked = tooSoon || timeMissing;
 
   const submit = async () => {
     if (!form.person_name.trim()) { toast.error("Enter who this is for"); return; }
     if (!form.preferred_date) { toast.error("Pick a preferred date"); return; }
+    if (blocked) { toast.error("Adjust the date/time — see the note above"); return; }
     setSaving(true);
     try {
       const res = await fetch(`${API}/services`, {
@@ -148,10 +187,21 @@ export default function ServiceRequestDialog({ open, onOpenChange, onSubmitted }
               <Input id="sv-date" type="date" value={form.preferred_date} onChange={(e) => setForm({ ...form, preferred_date: e.target.value })} />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="sv-time">Preferred time</Label>
+              <Label htmlFor="sv-time">Preferred time{needsTime ? " *" : ""}</Label>
               <Input id="sv-time" type="time" value={form.preferred_time} onChange={(e) => setForm({ ...form, preferred_time: e.target.value })} />
             </div>
           </div>
+          {!bypassLeadTime && timeMissing && (
+            <p className="text-xs text-amber-700 bg-amber-50 rounded-md px-2.5 py-1.5">
+              Please pick a mass time — mass intentions require a specific time.
+            </p>
+          )}
+          {!bypassLeadTime && !timeMissing && tooSoon && (
+            <p className="text-xs text-red-700 bg-red-50 rounded-md px-2.5 py-1.5">
+              Too soon — requests need at least 20 hours lead time. Earliest available: <strong>{earliestLabel}</strong>.
+              For urgent intentions, please contact the parish office directly.
+            </p>
+          )}
           <div className="space-y-1">
             <Label htmlFor="sv-phone">Contact phone</Label>
             <Input id="sv-phone" value={form.contact_phone} onChange={(e) => setForm({ ...form, contact_phone: e.target.value })} maxLength={32} placeholder="09xx xxx xxxx" />
@@ -172,7 +222,8 @@ export default function ServiceRequestDialog({ open, onOpenChange, onSubmitted }
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Cancel</Button>
-          <Button onClick={() => void submit()} disabled={saving}>
+          <Button onClick={() => void submit()} disabled={saving || blocked}
+            title={blocked ? "Adjust the date/time — see the note above" : undefined}>
             {saving && <Loader className="h-4 w-4 mr-2 animate-spin" />}
             Submit Request
           </Button>
