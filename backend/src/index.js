@@ -30,6 +30,11 @@ app.use(express.urlencoded({ extended: true, limit: "100kb" }));
 // (feeds of avatars/post photos) don't burn the request quota.
 app.use("/api/files", require("./routes/files"));
 
+// Cron automation — mounted before the rate limiter; endpoints are already
+// secret-authenticated (x-cron-secret), so rate limiting adds no protection
+// but breaks scheduled jobs (GitHub Actions autopost).
+app.use("/api/cron", require("./routes/cron"));
+
 // Global rate limiter
 app.use(rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -65,7 +70,6 @@ app.use("/api/records", require("./routes/records"));
 app.use("/api/events", require("./routes/events"));
 app.use("/api/services", require("./routes/services"));
 app.use("/api/audit", require("./routes/audit"));
-app.use("/api/cron", require("./routes/cron"));
 
 // Health check — also verifies DB connectivity
 app.get("/api/health", async (req, res) => {

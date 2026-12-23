@@ -24,7 +24,7 @@ jobs:
             cat /tmp/autopost-resp.txt; echo
             if [ "${code}" = "200" ]; then exit 0; fi
             # Render free tier cold starts can take ~50s; retry after a pause.
-            sleep 45
+            sleep 60
           done
           echo "Auto-post failed after 3 attempts"
           exit 1

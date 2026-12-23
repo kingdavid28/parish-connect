@@ -67,7 +67,7 @@ export default function NotificationBell() {
     void fetchNotifications(true);
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") void fetchNotifications();
-    }, 30_000);
+    }, 120_000);
     const refreshOnFocus = () => {
       if (document.visibilityState === "visible") void fetchNotifications();
     };
