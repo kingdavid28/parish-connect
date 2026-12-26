@@ -137,11 +137,27 @@ export function AuthProvider({ children }: { readonly children: React.ReactNode 
   }, [clearAuth]);
 
   const login = useCallback(async (email: string, password: string, rememberMe = false) => {
-    const res = await fetch(`${API_BASE}/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email, password }),
-    });
+    const doFetch = () =>
+      fetch(`${API_BASE}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+    let res: Response;
+    try {
+      res = await doFetch();
+    } catch {
+      // TypeError "Failed to fetch" — transient cold start or edge challenge.
+      // Wait for the server to wake, then retry once before giving up.
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+      try {
+        res = await doFetch();
+      } catch {
+        throw new Error(
+          "The parish server is waking up — please try again in a few seconds."
+        );
+      }
+    }
 
     const json = await res.json();
     if (!res.ok || !json.success) {
